@@ -1,5 +1,6 @@
 "use client";
 // 👆 Client Component — needed for useState, useEffect, onClick
+import Link from "next/link"
 import Toast from "@/app/components/Toast";
 import { useState, useEffect, useRef } from "react";
 import { useSession, signOut } from "next-auth/react";
@@ -492,9 +493,9 @@ export default function DashboardPage() {
                             className="w-full bg-transparent py-2.5 text-sm text-[#1E293B] placeholder-[#94A3B8] outline-none"
                         />
                         {/* ⭐ NEW — AI icon button inside search box right side */}
+                        {/* AI panel toggle icon */}
                         <button
                             onClick={() => setShowAiPanel(prev => !prev)}
-                            // 👆 Toggle only — history preserved via useAiChat hook
                             className="flex-shrink-0 hover:opacity-75 transition-opacity"
                             aria-label="Ask AI about your tasks"
                             title="Ask AI"
@@ -505,6 +506,16 @@ export default function DashboardPage() {
                                 className="w-6 h-6 object-contain"
                             />
                         </button>
+
+                        {/* LangGraph Agent icon — navigates to full LangGraph chat page */}
+                        <Link
+                            href="/langgraph-chat"
+                            className="flex-shrink-0 hover:opacity-75 transition-opacity"
+                            aria-label="Ask LangGraph AI"
+                            title="Ask LangGraph AI"
+                        >
+                            <img src="/langgraph-icon.png" alt="Ask LangGraph AI" className="w-6 h-6 object-contain" />
+                        </Link>
                     </div>
                     <button
                         onClick={() => setShowAddForm(!showAddForm)}

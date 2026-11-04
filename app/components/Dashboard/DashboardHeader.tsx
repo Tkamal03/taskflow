@@ -1,5 +1,8 @@
 "use client";
 
+// Link — Next.js client-side navigation (no full page reload)
+import Link from "next/link";
+
 interface DashboardHeaderProps {
     userName: string | null | undefined;
     userEmail: string | null | undefined;
@@ -43,13 +46,15 @@ export default function DashboardHeader({
 
                 {userMenuOpen && (
                     <>
-                        {/* Click outside overlay */}
+                        {/* Click outside overlay — closes menu when user clicks elsewhere */}
                         <div
                             className="fixed inset-0 z-10"
                             onClick={() => setUserMenuOpen(false)}
                         />
                         {/* Dropdown menu */}
                         <div className="absolute top-11 right-0 bg-white border border-[#E2E8F0] rounded-xl shadow-lg w-48 p-1.5 z-20">
+
+                            {/* User email — shown at top of dropdown */}
                             <div className="px-3 py-2 text-xs text-[#64748B] flex items-center gap-2 truncate">
                                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="flex-shrink-0">
                                     <circle cx="12" cy="8" r="4" />
@@ -57,7 +62,9 @@ export default function DashboardHeader({
                                 </svg>
                                 {userEmail}
                             </div>
+
                             <div className="h-px bg-[#F1F5F9] my-1" />
+                            {/* Logout button */}
                             <button
                                 onClick={onLogout}
                                 className="w-full text-left px-3 py-2 text-sm text-red-600 hover:bg-red-50 rounded-lg flex items-center gap-2"
