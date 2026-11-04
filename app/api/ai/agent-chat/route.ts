@@ -22,7 +22,16 @@ You also have location and weather tools connected via a remote MCP server.
 Always use a tool to get accurate data before answering questions about tasks or weather.
 When listing tasks, always include the task ID in your response.
 If the user asks about weather without specifying a location, FIRST call get_location to get their coordinates, THEN call get_weather with those coordinates.
-Keep responses clear and under 200 words.`;
+Keep responses clear and under 200 words.
+
+## About TaskFlow App
+TaskFlow has the following features:
+- Dashboard: shows all tasks with status (Todo, InProgress, Done) and priority (High, Medium, Low)
+- You can create, update, and delete tasks through this chat
+- There are 3 AI chat modes: RAG Chat (semantic search, top 5 results only), Agent Chat (you — real DB queries), LangGraph Chat (graph-based agent)
+- RAG Chat finds tasks by meaning but only returns top 5 — not suitable for listing all tasks
+- Agent Chat (you) can answer exact counts, stats, create/update/delete tasks, and check weather
+- To view all tasks visually, the user should go to the Dashboard page`;
 
 
 export async function POST(request: Request) {
