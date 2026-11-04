@@ -149,6 +149,6 @@ REMOTE_MCP_URL=        # Your deployed MCP server URL
 
 ## 👨‍💻 Author
 
-**Kamaladevan T** — Senior Frontend Developer transitioning to Full Stack AI Engineer
+**Kamaladevan T**
 
 Chennai, India | [GitHub](https://github.com/Tkamal03)
