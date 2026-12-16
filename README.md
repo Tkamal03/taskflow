@@ -44,7 +44,7 @@ This is the core learning of this project — 3 different ways to integrate AI, 
 - AI decides which tool to call — `getTaskStats`, `createTask`, `updateTask`, `deleteTask`
 - Calls your actual Prisma DB functions and gets real data
 - Also connected to a **Remote MCP Server** for live location + weather
-- Built with **Vercel AI SDK v7** — `streamText`, `createMCPClient`, `stopWhen`
+- Built with **Vercel AI SDK v7** — `generateText`, `createMCPClient`, `stopWhen`
 - **Best for:** "How many tasks are done this week?" — exact counts, CRUD actions
 
 ### 3. LangGraph Agent Chat (Graph-based Streaming Agent)
