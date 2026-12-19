@@ -36,6 +36,8 @@ This is the core learning of this project — 3 different ways to integrate AI, 
 - Converts your question into a vector (numbers that represent meaning)
 - Searches your tasks database using **semantic similarity** (pgvector)
 - Passes the matching tasks to OpenAI → gets a contextual answer
+- Streams the answer word by word with **Vercel AI SDK v7** `streamText` + `smoothStream`
+- The answer is sent as a plain text stream. The match info (RAG type, tasks found, best match) travels in response headers, and the chat screen reads the stream with `fetch`
 - **Best for:** "Show me tasks related to design work" — finds meaning, not keywords
 
 ### 2. AI Agent Chat (Function Calling)

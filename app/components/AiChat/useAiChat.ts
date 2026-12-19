@@ -27,11 +27,61 @@ export function useAiChat(initialMessages: Message[] = [], initialMode: ChatMode
     // 👆 Agent mode = function calling (stats, CRUD)
     // RAG mode = semantic search (find similar tasks)
 
+    // ── Reads a streamed RAG answer and shows it word by word ──────────
+    async function readStreamedAnswer(
+        streamResponse: Response,          // the response from fetch
+        messagesBeforeAnswer: Message[]    // chat messages BEFORE this answer
+    ) {
+        if (!streamResponse.body) return;
+        // 👆 No body = nothing to read
+
+        // ── 1. Badge data comes from the headers (sent first) ──
+        const badgeFields = {
+            ragType: streamResponse.headers.get("x-rag-type") ?? undefined,
+            chunkType: streamResponse.headers.get("x-chunk-type") ?? undefined,
+            relevantTasksFound: Number(streamResponse.headers.get("x-relevant-tasks-found") ?? 0),
+            highestSimilarity: Number(streamResponse.headers.get("x-highest-similarity") ?? 0),
+            // 👆 Headers are always text, so Number(...) changes them back to numbers
+        };
+
+        // ── 2. Show an empty assistant message right away (with the badge) ──
+        setMessages([
+            ...messagesBeforeAnswer,
+            { role: "assistant", content: "", ...badgeFields },
+        ]);
+
+        // ── 3. Read the body piece by piece ──
+        const streamReader = streamResponse.body.getReader();  // reads pieces
+        const textDecoder = new TextDecoder();                 // bytes → text
+        let answerText = "";                                   // all text so far
+
+        while (true) {
+            const { done, value } = await streamReader.read();
+            if (done) break;                                   // stream finished
+
+            answerText += textDecoder.decode(value, { stream: true });
+            // 👆 stream: true = if a character is cut between two pieces,
+            //    keep the half bytes and join them with the next piece
+
+            setMessages([
+                ...messagesBeforeAnswer,
+                { role: "assistant", content: answerText, ...badgeFields },
+            ]);
+            // 👆 Replace the last message with the longer text
+            //    React re-renders, so the user sees the new words
+        }
+
+        // ── 4. Empty answer = the model failed before sending any word ──
+        if (!answerText.trim()) {
+            setMessages([
+                ...messagesBeforeAnswer,
+                { role: "assistant", content: "No response from AI. Please try again." },
+            ]);
+        }
+    }
+
     async function sendMessage(textToSend?: string) {
         const content = textToSend || prompt;
-        // 👆 Accepts optional text — handles BOTH:
-        // - Chip clicks (pass text directly)
-        // - Send button (reads from prompt state)
 
         if (!content.trim() || loading) return;
 
@@ -44,39 +94,36 @@ export function useAiChat(initialMessages: Message[] = [], initialMode: ChatMode
 
         try {
             const res = await fetch(apiEndpoint, {
-                // 👆 Uses the dynamic endpoint — rag or agent based on mode
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
                     prompt: content,
                     history: messages,
-                    // 👆 Always sends full history — works for both modes
                 }),
             });
 
-            const data = await res.json();
+            if (mode === "rag" && res.ok) {
+                // ⭐ RAG mode + success = a stream of text, not JSON
+                await readStreamedAnswer(res, updatedMessages);
+            } else {
+                // ⭐ Agent mode, OR any error (401, 400, 500) = JSON
+                //    This is your old code, unchanged
+                const data = await res.json();
 
-            setMessages([
-                ...updatedMessages,
-                {
-                    role: "assistant",
-                    content: data.success
-                        ? data.message
-                        : data.message || "Something went wrong. Please try again.",
-
-                    // ── RAG Info Badge fields ───────────────────
-                    // Only rag-chat route returns these fields
-                    // agent-chat route will return undefined — badge won't show
-                    ragType: data.ragType,
-                    // 👆 e.g. "Naive RAG"
-                    chunkType: data.chunkType,
-                    // 👆 e.g. "Document Specific Chunking"
-                    relevantTasksFound: data.relevantTasksFound,
-                    // 👆 e.g. 3 (how many tasks matched)
-                    highestSimilarity: data.highestSimilarity,
-                    // 👆 e.g. 87 (best match as percentage)
-                },
-            ]);
+                setMessages([
+                    ...updatedMessages,
+                    {
+                        role: "assistant",
+                        content: data.success
+                            ? data.message
+                            : data.message || "Something went wrong. Please try again.",
+                        ragType: data.ragType,
+                        chunkType: data.chunkType,
+                        relevantTasksFound: data.relevantTasksFound,
+                        highestSimilarity: data.highestSimilarity,
+                    },
+                ]);
+            }
         } catch {
             setMessages([
                 ...updatedMessages,
@@ -84,7 +131,6 @@ export function useAiChat(initialMessages: Message[] = [], initialMode: ChatMode
             ]);
         } finally {
             setLoading(false);
-            // 👆 Scroll handled by useEffect in AiMessageList watching messages+loading
         }
     }
 

@@ -3,6 +3,14 @@ import { auth } from "@/auth";
 import prisma from "@/lib/prisma";
 import { generateEmbedding } from "@/lib/embeddings";
 import OpenAI from "openai";
+import { streamText, smoothStream } from "ai";
+// 👆 streamText = the AI SDK function that makes the model answer
+//    (it can stream the words; in this step we still wait for the full text)
+
+import { openai as aiSdkOpenAI } from "@ai-sdk/openai";
+// 👆 The AI SDK model provider, same package the agent-chat route uses
+// 👆 "as aiSdkOpenAI" renames it, because the name "openai" is already
+//    taken in this file by the raw OpenAI client (new OpenAI(...))
 
 const openai = new OpenAI({
     apiKey: process.env.OPENAI_API_KEY,
@@ -145,65 +153,101 @@ Reference task titles directly in your response.
       `.trim();
         }
 
-        // ── STEP 4: Call OpenAI with context + question ────────
-        const systemPrompt = `You are an AI assistant built into TaskFlow, a task management app.
+        //  ── STEP 4: Call the model with context + question ────────
+        const systemPrompt = [
+            "You are an AI assistant built into TaskFlow, a task management app.",
+            "",                       // empty line = blank line in the prompt
+            statsSummary,             // the task numbers from STEP 0
+            "",
+            taskContext
+                ? `Relevant tasks for this query:\n${taskContext}`  // from STEP 3
+                : "",                 // no tasks found = nothing here
+            "",
+            "Guidelines:",
+            "- Use the Task Statistics above for any count or aggregate questions",
+            "- Use the Relevant tasks for specific task details and advice",
+            "- Reference specific task titles when giving recommendations",
+            "- Keep responses under 200 words",
+            "- Never make up tasks not shown above",
+            "- Note: Only up to 5 most relevant tasks are shown here. For trend analysis or calculations across all tasks, rely on the Task Statistics above",
+        ].join("\n");
+        // 👆 .join("\n") puts a new line between every item in the list
+        //    So the prompt has no extra spaces, and the code stays easy to read
 
-${statsSummary}
-
-${taskContext ? `\nRelevant tasks for this query:\n${taskContext}` : ""}
-
-Guidelines:
-- Use the Task Statistics above for any count or aggregate questions
-- Use the Relevant tasks for specific task details and advice
-- Reference specific task titles when giving recommendations
-- Keep responses under 200 words
-- Never make up tasks not shown above
-- Note: Only up to 5 most relevant tasks are shown here. For trend analysis or calculations across all tasks, rely on the Task Statistics above`;
-
-        const response = await openai.chat.completions.create({
-            model: "gpt-4o-mini",
+        // cleanHistory = the old chat messages, but ONLY role and content
+        // The browser also sends extra fields (ragType, highestSimilarity...)
+        // The AI SDK checks the message shape, so we remove the extra fields
+        const cleanHistory = history.map(
+            (historyMessage: { role: "user" | "assistant"; content: string }) => ({
+                role: historyMessage.role,       // "user" or "assistant"
+                content: historyMessage.content, // the text of that message
+            })
+        );
+        const streamResult = streamText({
+            model: aiSdkOpenAI("gpt-4o-mini"),   // same model as before
+            instructions: systemPrompt,          // the system prompt we built above
             messages: [
-                { role: "system", content: systemPrompt },
-                ...history,
-                { role: "user", content: prompt },
+                ...cleanHistory,                    // old messages first
+                { role: "user", content: prompt },  // then the new question
             ],
-            max_tokens: 300,
-            temperature: 0.5,
-        }, {
-            timeout: 15000,
+            maxOutputTokens: 300,                // same limit as before
+            temperature: 0.5,                    // same as before
+            experimental_transform: smoothStream({
+                delayInMs: 20,
+                // 👆 Wait 20 ms between words (the default is 10 ms)
+                //    Bigger number = slower typing
+                chunking: "word",
+                // 👆 Send one word at a time (this is also the default)
+            }),
+
+            timeout: {
+                firstChunkMs: 15000,
+                // 👆 Wait up to 15 seconds for the FIRST words
+                //    If the model sends nothing in 15 seconds, stop
+                chunkMs: 10000,
+                // 👆 After the first words, allow at most 10 seconds
+                //    gap between two pieces of text
+            },
+
+            onError: ({ error }) => {
+                console.error("RAG stream error:", error);
+                // 👆 Errors inside the stream are NOT thrown (see docs)
+                //    so we must log them here, or we will never see them
+            },
         });
-
-        const message = response.choices[0].message.content;
-
-        if (!message) {
-            return NextResponse.json(
-                { success: false, message: "No response from AI" },
-                { status: 500 }
-            );
-        }
 
         // ── STEP 5: Calculate highest similarity score ─────────
+        // 👆 Same code as before. We calculate it BEFORE sending,
+        //    because headers are sent first, then the words.
         const highestSimilarity = relevantTasks.length > 0
-            ? Math.round(Math.max(...relevantTasks.map(t => t.similarity)) * 100)
+            ? Math.round(Math.max(...relevantTasks.map(task => task.similarity)) * 100)
             : 0;
-        // 👆 Find the BEST match score from all returned tasks
-        // Math.max(...array) = picks the biggest number
-        // * 100 = convert 0.87 → 87 (show as percentage)
 
-        return NextResponse.json({
-            success: true,
-            message,
-            relevantTasksFound: relevantTasks.length,
+        // ── STEP 6: Send the words live + the badge in headers ──
+        const textBytesStream = streamResult.textStream.pipeThrough(
+            new TextEncoderStream()
+        );
+        // 👆 textStream gives text pieces (strings)
+        //    A web Response needs bytes, so TextEncoderStream
+        //    changes each string piece into bytes
 
-            // ── RAG Info Badge data ─────────────────────────────
-            ragType: "Naive RAG",
-            // 👆 This route always uses Naive RAG
-            chunkType: "Document Specific Chunking",
-            // 👆 One task = one chunk (buildTaskText in lib/embeddings.ts)
-            highestSimilarity,
-            // 👆 Best similarity score as percentage (e.g. 87)
+        return new Response(textBytesStream, {
+            status: 200,
+            headers: {
+                "Content-Type": "text/plain; charset=utf-8",
+                // 👆 Tells the browser: this is plain text
+                "Cache-Control": "no-cache, no-transform",
+                // 👆 Do not store it, and do not let a proxy change
+                //    or hold the stream (so the words arrive live)
+
+                // ── RAG Info Badge data (was in the JSON before) ──
+                "X-Rag-Type": "Naive RAG",
+                "X-Chunk-Type": "Document Specific Chunking",
+                "X-Relevant-Tasks-Found": String(relevantTasks.length),
+                // 👆 Header values must be text, so String(...) for numbers
+                "X-Highest-Similarity": String(highestSimilarity),
+            },
         });
-
     } catch (error: any) {
         console.error("RAG chat error:", error);
 
