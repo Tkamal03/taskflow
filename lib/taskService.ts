@@ -142,6 +142,68 @@ export async function getAllTasks(userId: string) {
 }
 
 
+// ── FUNCTION: findTasksByTitle ───────────────────────────────────
+// Finds tasks whose title CONTAINS the search text (upper/lower case does not matter).
+// Returns at most 10 tasks, so the AI never gets a huge list.
+// Used by: langgraph approval chat (tool: "find_tasks_by_title")
+export async function findTasksByTitle(userId: string, searchText: string) {
+    const matchingTasks = await prisma.task.findMany({
+        where: {
+            userId,
+            // 👆 Only this user's tasks (same safety rule as every other function)
+
+            title: { contains: searchText, mode: "insensitive" },
+            // 👆 contains = the title has this text anywhere inside it
+            // 👆 insensitive = "report" also finds "Report" (same as your search API)
+        },
+        orderBy: { createdAt: "desc" },
+        // 👆 Newest tasks first
+
+        take: 10,
+        // 👆 Return at most 10 tasks
+
+        select: {
+            id: true,
+            title: true,
+            status: true,
+            priority: true,
+            // 👆 Only what the AI needs. The id is needed for update and delete.
+        },
+    });
+
+    return { totalFound: matchingTasks.length, tasks: matchingTasks };
+}
+
+
+// ── FUNCTION: getTaskTitlesByIds ─────────────────────────────────
+// Takes a list of task ids and returns their titles: { taskId: "title" }
+// Used by: the approval chat route, to show the task title on the approval card.
+export async function getTaskTitlesByIds(userId: string, taskIds: string[]) {
+    // Nothing to look up, so we skip the database call
+    if (taskIds.length === 0) {
+        return {} as Record<string, string>;
+    }
+
+    const foundTasks = await prisma.task.findMany({
+        where: {
+            userId,
+            // 👆 Only this user's tasks. Another user's id gives no result.
+
+            id: { in: taskIds },
+            // 👆 "in" = the id is one of the ids in this list
+        },
+        select: { id: true, title: true },
+        // 👆 Only the two fields we need
+    });
+
+    // Turn the list into an easy lookup: { "taskId": "title" }
+    const titlesById: Record<string, string> = {};
+    for (const foundTask of foundTasks) {
+        titlesById[foundTask.id] = foundTask.title;
+    }
+    return titlesById;
+}
+
 // ── FUNCTION 4: getTasksByStatus ──────────────────────────────────
 // Returns all tasks filtered to one specific status
 // Used by: agent-chat (tool: "getTasksByStatus")

@@ -13,7 +13,7 @@ export default auth((request) => {
     const { pathname } = request.nextUrl;
     // 👆 Get current URL path
 
-    const protectedRoutes = ["/dashboard"];
+    const protectedRoutes = ["/dashboard", "/langgraph-approvals", "/langgraph-chat", "/ai-chat"];
     // 👆 Only logged in users can access these
 
     const authRoutes = ["/login", "/register"];
@@ -45,7 +45,8 @@ export default auth((request) => {
 });
 
 export const config = {
-    matcher: ["/", "/dashboard/:path*", "/login", "/register"]
+    matcher: ["/", "/dashboard/:path*", "/langgraph-approvals/:path*", "/langgraph-chat/:path*",
+        "/ai-chat/:path*", "/login", "/register"]
     // 👆 Only run proxy on these routes
     // Other routes like / are not checked
 };
