@@ -20,6 +20,7 @@ export default function LangGraphApprovalsPage() {
         status,
         errorMessage,
         isLoadingChat,
+        streamingText,
         sendMessage,
         decideApproval,
         startNewChat,
@@ -31,12 +32,12 @@ export default function LangGraphApprovalsPage() {
     // Ref to the scroll area, so we can scroll to the bottom
     const scrollContainerRef = useRef<HTMLDivElement>(null);
 
-    // Scroll down when messages, the card, or the status change
+    // Scroll down when messages, the card, the status, or the live text change
     useEffect(() => {
         if (scrollContainerRef.current) {
             scrollContainerRef.current.scrollTop = scrollContainerRef.current.scrollHeight;
         }
-    }, [messages, pendingApproval, status]);
+    }, [messages, pendingApproval, status, streamingText]);
 
     // isSending — a request is running (show dots, disable buttons)
     const isSending = status === "sending";
@@ -171,8 +172,28 @@ export default function LangGraphApprovalsPage() {
                             />
                         )}
 
-                        {/* Thinking dots while a request is running */}
-                        {isSending && (
+                        {/* Live answer: the AI words appear here while the answer is arriving.
+                            When the saved chat arrives, this bubble disappears and the
+                            same text shows as a normal message. */}
+                        {streamingText && (
+                            <div className="flex justify-start">
+                                <div className="max-w-[80%] px-4 py-2.5 rounded-2xl rounded-bl-sm text-sm leading-relaxed bg-white/80 text-[#1E293B] border border-[#E8E5FF]">
+                                    <div className="
+                                        [&_p]:my-1
+                                        [&_ul]:my-1 [&_ul]:pl-4 [&_ul]:list-disc
+                                        [&_ol]:my-1 [&_ol]:pl-4 [&_ol]:list-decimal
+                                        [&_li]:my-0.5
+                                        [&_strong]:font-semibold [&_strong]:text-[#1E293B]
+                                        [&_code]:bg-[#E8E5FF] [&_code]:px-1 [&_code]:rounded [&_code]:text-[12px]
+                                    ">
+                                        <ReactMarkdown>{streamingText}</ReactMarkdown>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* Thinking dots: only while we wait for the FIRST word */}
+                        {isSending && !streamingText && (
                             <div className="flex justify-start">
                                 <div className="bg-white/80 border border-[#E8E5FF] rounded-2xl rounded-bl-sm px-4 py-3">
                                     <div className="flex items-center gap-1.5">

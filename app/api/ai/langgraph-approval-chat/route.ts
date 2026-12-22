@@ -6,6 +6,7 @@ import { auth } from "@/auth";
 import { getCheckpointer } from "@/lib/langgraphCheckpointer";
 import { buildTaskGraph } from "@/lib/taskGraph";
 import { buildChatSnapshot, readPendingPayload } from "@/lib/approvalChatHelpers";
+import { createApprovalChatStream, type GraphInput } from "@/lib/approvalChatStream";
 
 // ─── Input rules ─────────────────────────────────────────────────────────────
 // chatId: short, safe characters only (it becomes part of thread_id)
@@ -53,6 +54,7 @@ export async function GET(request: Request) {
 
 // ─── POST: send a message OR send an approval decision ───────────────────────
 export async function POST(request: Request) {
+    const requestStartTime = performance.now(); // TEMPORARY: for timing logs
     try {
         const session = await auth();
         if (!session?.user?.id) {
@@ -76,6 +78,9 @@ export async function POST(request: Request) {
         const { taskGraph, threadConfig } = await prepareGraph(session.user.id, chatId);
         const pendingBefore = await readPendingPayload(taskGraph, threadConfig);
 
+        // This is what we give to the graph: a new message, or the user's decision
+        let graphInput: GraphInput;
+
         if (message !== undefined) {
             // A new message while an approval is waiting is not allowed
             if (pendingBefore) {
@@ -84,7 +89,7 @@ export async function POST(request: Request) {
                     { status: 409 }
                 );
             }
-            await taskGraph.invoke({ messages: [new HumanMessage(message)] }, threadConfig);
+            graphInput = { messages: [new HumanMessage(message)] };
         } else {
             // A decision, but nothing is waiting
             if (!pendingBefore) {
@@ -94,12 +99,26 @@ export async function POST(request: Request) {
                 );
             }
             // Resume the paused graph with the user's decision
-            await taskGraph.invoke(new Command({ resume: { approved } }), threadConfig);
+            graphInput = new Command({ resume: { approved } });
         }
 
-        // Send back the saved chat: messages + (maybe) a new pending approval
-        const chatSnapshot = await buildChatSnapshot(session.user.id, taskGraph, threadConfig);
-        return NextResponse.json({ success: true, ...chatSnapshot });
+        // All checks passed. From here we STREAM the answer as small JSON lines.
+        // The last line ("final") holds the saved chat, same data as GET.
+        const responseStream = createApprovalChatStream({
+            userId: session.user.id,
+            taskGraph,
+            threadConfig,
+            graphInput,
+            requestStartTime, // TEMPORARY
+        });
+
+        return new Response(responseStream, {
+            headers: {
+                "Content-Type": "application/x-ndjson; charset=utf-8",
+                // Do not cache, and do not let a proxy change the stream
+                "Cache-Control": "no-cache, no-transform",
+            },
+        });
     } catch (error) {
         console.error("approval-chat POST error:", error);
         return NextResponse.json({ success: false, message: "Something went wrong." }, { status: 500 });

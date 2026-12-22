@@ -3,6 +3,8 @@
 // The "brain" of the approval chat page.
 // The server is the single source of truth: after every call we copy
 // `messages` and `pendingApproval` from the server answer.
+// The answer arrives as a stream of small lines (see lib/approvalChatStream.ts).
+// We show the answer text at a steady speed (smooth reveal), not in bursts.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -16,7 +18,7 @@ export type ApprovalAction = {
     toolCallId: string;
     toolName: string;
     toolArguments: Record<string, unknown>;
-    taskTitle: string | null; // title of the task (update/delete only)
+    taskTitle: string | null;
 };
 
 export type ApprovalForUi = {
@@ -24,8 +26,21 @@ export type ApprovalForUi = {
     actions: ApprovalAction[];
 };
 
-// The 3 states of the chat (the state machine)
 export type ChatStatus = "idle" | "sending" | "waiting_for_approval";
+
+// One line of the stream from the server (see lib/approvalChatStream.ts)
+type StreamEvent =
+    | { type: "token"; text: string }
+    | { type: "final"; messages: ChatMessageForUi[]; pendingApproval: ApprovalForUi | null }
+    | { type: "error"; message: string };
+
+// ── Smooth reveal settings (change these numbers to tune the feel) ───────────
+// The shown text moves at: backlog (letters waiting) x CATCH_UP_FACTOR letters per second,
+// but never slower than MIN_LETTERS_PER_SECOND and never faster than MAX_LETTERS_PER_SECOND.
+const MIN_LETTERS_PER_SECOND = 80;   // short answers: calm, readable speed
+const MAX_LETTERS_PER_SECOND = 1500; // long answers: fast, so we do not fall far behind
+const CATCH_UP_FACTOR = 4;           // more waiting text = faster reveal
+const REVEAL_TICK_MS = 16;           // how often we update the screen (about 60 times a second)
 
 const API_URL = "/api/ai/langgraph-approval-chat";
 const STORAGE_KEY = "approvalChatId"; // sessionStorage key (one chat per browser tab)
@@ -57,11 +72,98 @@ export function useApprovalChat() {
     const [status, setStatus] = useState<ChatStatus>("idle");
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
     const [isLoadingChat, setIsLoadingChat] = useState(true);
+    // The assistant answer while it is still arriving (word by word).
+    // When the "final" line comes, it is cleared and the saved chat takes over.
+    const [streamingText, setStreamingText] = useState("");
     const [chatId, setChatId] = useState<string | null>(null);
 
     // Always holds the newest chatId.
     // We use it to ignore a late server answer that belongs to an OLD chat.
     const activeChatIdRef = useRef<string | null>(null);
+
+    // ── Smooth reveal: "arrived" text vs "shown" text ────────────────────────
+    const arrivedTextRef = useRef("");                 // all text that came from the server
+    const shownLengthRef = useRef(0);                  // how many letters we show now (can be a fraction)
+    const lastTickTimeRef = useRef(0);                 // time of the last timer tick
+    const revealTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+    const drainWaitersRef = useRef<Array<() => void>>([]); // code waiting until all text is shown
+
+    // Wake up everyone who waits for the reveal to finish
+    const resolveDrainWaiters = useCallback(() => {
+        const waiters = drainWaitersRef.current;
+        drainWaitersRef.current = [];
+        waiters.forEach((resolveWaiter) => resolveWaiter());
+    }, []);
+
+    // Stop the timer
+    const stopRevealTimer = useCallback(() => {
+        if (revealTimerRef.current) {
+            clearInterval(revealTimerRef.current);
+            revealTimerRef.current = null;
+        }
+    }, []);
+
+    // Clear everything: used for a new request, a new chat, an error, and the end
+    const resetReveal = useCallback(() => {
+        stopRevealTimer();
+        arrivedTextRef.current = "";
+        shownLengthRef.current = 0;
+        setStreamingText("");
+        resolveDrainWaiters(); // do not leave anyone waiting forever
+    }, [stopRevealTimer, resolveDrainWaiters]);
+
+    // One tick of the timer: show a few more letters
+    const revealTick = useCallback(() => {
+        const nowTime = performance.now();
+        const elapsedMs = nowTime - lastTickTimeRef.current;
+        lastTickTimeRef.current = nowTime;
+
+        const arrivedLength = arrivedTextRef.current.length;
+        const waitingLetters = arrivedLength - shownLengthRef.current;
+
+        if (waitingLetters <= 0) {
+            // Everything is shown. Stop and tell the waiters.
+            stopRevealTimer();
+            resolveDrainWaiters();
+            return;
+        }
+
+        // More waiting text = faster speed (but between the min and the max)
+        const lettersPerSecond = Math.min(
+            MAX_LETTERS_PER_SECOND,
+            Math.max(MIN_LETTERS_PER_SECOND, waitingLetters * CATCH_UP_FACTOR)
+        );
+        const lettersToAdd = (lettersPerSecond * elapsedMs) / 1000;
+
+        const previousWholeLength = Math.floor(shownLengthRef.current);
+        shownLengthRef.current = Math.min(arrivedLength, shownLengthRef.current + lettersToAdd);
+        const newWholeLength = Math.floor(shownLengthRef.current);
+
+        // Update the screen only when at least one new letter is shown
+        if (newWholeLength !== previousWholeLength) {
+            setStreamingText(arrivedTextRef.current.slice(0, newWholeLength));
+        }
+    }, [stopRevealTimer, resolveDrainWaiters]);
+
+    // Start the timer (if it is not running)
+    const startRevealTimer = useCallback(() => {
+        if (revealTimerRef.current) return;
+        lastTickTimeRef.current = performance.now();
+        revealTimerRef.current = setInterval(revealTick, REVEAL_TICK_MS);
+    }, [revealTick]);
+
+    // A promise that is done when all arrived text is shown
+    const waitUntilAllShown = useCallback((): Promise<void> => {
+        if (shownLengthRef.current >= arrivedTextRef.current.length) {
+            return Promise.resolve();
+        }
+        return new Promise<void>((resolveWaiter) => {
+            drainWaitersRef.current.push(resolveWaiter);
+        });
+    }, []);
+
+    // Stop the timer when the page closes
+    useEffect(() => stopRevealTimer, [stopRevealTimer]);
 
     // ── Copy the server answer into our state ────────────────────────────────
     const applyServerState = useCallback(
@@ -114,27 +216,85 @@ export function useApprovalChat() {
             const chatIdAtStart = chatId;
             setStatus("sending");
             setErrorMessage(null);
+            resetReveal();
             try {
                 const response = await fetch(API_URL, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ chatId: chatIdAtStart, ...requestBody }),
                 });
-                const serverData = await response.json();
-                if (activeChatIdRef.current !== chatIdAtStart) return true; // user started a new chat
-                if (!response.ok || !serverData.success) {
-                    throw new Error(serverData.message ?? "Something went wrong.");
+
+                // Errors BEFORE the stream (401, 400, 409) come as normal JSON
+                if (!response.ok || !response.body) {
+                    const errorData = await response.json().catch(() => null);
+                    throw new Error(errorData?.message ?? "Something went wrong.");
                 }
-                applyServerState(serverData);
+
+                // ── Read the stream line by line ─────────────────────────────
+                const streamReader = response.body.getReader();
+                const textDecoder = new TextDecoder();
+                let lineBuffer = ""; // text that is not a full line yet
+                let finalEvent: Extract<StreamEvent, { type: "final" }> | null = null;
+
+                // Handle ONE line (one JSON object)
+                const handleLine = (lineText: string) => {
+                    if (!lineText.trim()) return;
+                    const streamEvent = JSON.parse(lineText) as StreamEvent;
+                    if (activeChatIdRef.current !== chatIdAtStart) return; // old chat, ignore
+
+                    if (streamEvent.type === "token") {
+                        // Put the new piece in the "arrived" text. The timer shows it smoothly.
+                        arrivedTextRef.current += streamEvent.text;
+                        startRevealTimer();
+                    } else if (streamEvent.type === "final") {
+                        // Keep it. We apply it after all text is shown.
+                        finalEvent = streamEvent;
+                    } else if (streamEvent.type === "error") {
+                        throw new Error(streamEvent.message);
+                    }
+                };
+
+                while (true) {
+                    const { done, value } = await streamReader.read();
+                    if (done) break;
+                    if (activeChatIdRef.current !== chatIdAtStart) {
+                        await streamReader.cancel(); // user started a new chat: stop reading
+                        return true;
+                    }
+                    lineBuffer += textDecoder.decode(value, { stream: true });
+                    const completeLines = lineBuffer.split("\n");
+                    lineBuffer = completeLines.pop() ?? ""; // the last piece may be half a line
+                    for (const completeLine of completeLines) {
+                        handleLine(completeLine);
+                    }
+                }
+                handleLine(lineBuffer); // anything left at the end
+
+                if (activeChatIdRef.current !== chatIdAtStart) return true;
+                if (!finalEvent) {
+                    // The stream ended without the saved chat
+                    throw new Error("The answer was cut. Please refresh the page.");
+                }
+
+                // Wait until the shown text has caught up with the arrived text.
+                // This way the live bubble never jumps when the saved chat takes over.
+                await waitUntilAllShown();
+                if (activeChatIdRef.current !== chatIdAtStart) return true;
+
+                // Same moment: save the server chat AND remove the live bubble,
+                // so the answer never shows twice
+                applyServerState(finalEvent);
+                resetReveal();
                 return true;
             } catch (error) {
                 if (activeChatIdRef.current !== chatIdAtStart) return true;
+                resetReveal();
                 setErrorMessage(error instanceof Error ? error.message : "Something went wrong.");
                 setStatus(statusOnError); // go back to the state before the call
                 return false;
             }
         },
-        [chatId, applyServerState]
+        [chatId, applyServerState, resetReveal, startRevealTimer, waitUntilAllShown]
     );
 
     // ── Action 1: send a chat message ────────────────────────────────────────
@@ -176,10 +336,11 @@ export function useApprovalChat() {
         setChatId(newChatId);
         setMessages([]);
         setPendingApproval(null);
+        resetReveal();
         setStatus("idle");
         setErrorMessage(null);
         setIsLoadingChat(false);
-    }, []);
+    }, [resetReveal]);
 
     return {
         messages,
@@ -187,6 +348,7 @@ export function useApprovalChat() {
         status,
         errorMessage,
         isLoadingChat,
+        streamingText,
         sendMessage,
         decideApproval,
         startNewChat,
