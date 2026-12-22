@@ -507,12 +507,12 @@ export default function DashboardPage() {
                             />
                         </button>
 
-                        {/* LangGraph Agent icon — navigates to full LangGraph chat page */}
+                        {/* LangGraph Agent icon — opens the approval chat page */}
                         <Link
-                            href="/langgraph-chat"
+                            href="/langgraph-approvals"
                             className="flex-shrink-0 hover:opacity-75 transition-opacity"
-                            aria-label="Ask LangGraph AI"
-                            title="Ask LangGraph AI"
+                            aria-label="Ask LangGraph AI (asks before changes)"
+                            title="Ask LangGraph AI (asks before changes)"
                         >
                             <img src="/langgraph-icon.png" alt="Ask LangGraph AI" className="w-6 h-6 object-contain" />
                         </Link>
