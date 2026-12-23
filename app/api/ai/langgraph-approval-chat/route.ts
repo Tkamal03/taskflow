@@ -54,7 +54,6 @@ export async function GET(request: Request) {
 
 // ─── POST: send a message OR send an approval decision ───────────────────────
 export async function POST(request: Request) {
-    const requestStartTime = performance.now(); // TEMPORARY: for timing logs
     try {
         const session = await auth();
         if (!session?.user?.id) {
@@ -109,7 +108,6 @@ export async function POST(request: Request) {
             taskGraph,
             threadConfig,
             graphInput,
-            requestStartTime, // TEMPORARY
         });
 
         return new Response(responseStream, {
