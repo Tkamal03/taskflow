@@ -10,6 +10,12 @@ datasource db {
   // 👆 Reads from .env.local file
 }
 
+enum Role {
+  // 👆 enum = a fixed list of allowed values. The database accepts only these two.
+  USER
+  ADMIN
+}
+
 model User {
   // 👆 User table — stores all registered users
   id        String   @id @default(cuid())
@@ -23,6 +29,10 @@ model User {
 
   password  String
   // 👆 Stores HASHED password — never plain text!
+
+  role      Role     @default(USER)
+  // ⭐ NEW — the user's role. Every new user starts as USER.
+  // Only we can make someone ADMIN (in the database). The register form never sets it.
 
   tasks     Task[]
   // 👆 Relation — one user HAS MANY tasks

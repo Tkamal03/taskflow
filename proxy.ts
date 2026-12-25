@@ -10,11 +10,17 @@ export default auth((request) => {
     // request.auth exists = logged in = true
     // request.auth is null = not logged in = false
 
+    const isAdmin = request.auth?.user?.role === "ADMIN";
+    // ⭐ NEW — true only when the logged-in user has the ADMIN role
+
     const { pathname } = request.nextUrl;
     // 👆 Get current URL path
 
     const protectedRoutes = ["/dashboard", "/langgraph-approvals", "/ai-chat"];
     // 👆 Only logged in users can access these
+
+    const adminRoutes = ["/admin"];
+    // ⭐ NEW — only ADMIN users can access these
 
     const authRoutes = ["/login", "/register"];
     // 👆 Logged in users shouldn't see these
@@ -27,6 +33,18 @@ export default auth((request) => {
         } else {
             return NextResponse.redirect(new URL("/login", request.url));
             // 👆 Not logged in + visiting "/" → send to login
+        }
+    }
+
+    if (adminRoutes.some(route => pathname.startsWith(route))) {
+        // ⭐ NEW — admin area check
+        if (!isLoggedIn) {
+            return NextResponse.redirect(new URL("/login", request.url));
+            // 👆 Not logged in → login page
+        }
+        if (!isAdmin) {
+            return NextResponse.redirect(new URL("/dashboard", request.url));
+            // 👆 Logged in but NOT admin → back to the dashboard
         }
     }
 
@@ -45,7 +63,7 @@ export default auth((request) => {
 });
 
 export const config = {
-    matcher: ["/", "/dashboard/:path*", "/langgraph-approvals/:path*", "/ai-chat/:path*",   "/login", "/register"]
+    matcher: ["/", "/dashboard/:path*", "/langgraph-approvals/:path*", "/ai-chat/:path*", "/admin/:path*", "/login", "/register"]
     // 👆 Only run proxy on these routes
-    // Other routes like / are not checked
+    // ⭐ "/admin/:path*" added
 };

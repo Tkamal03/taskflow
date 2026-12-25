@@ -45,6 +45,8 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
                     id: user.id,
                     name: user.name,
                     email: user.email,
+                    role: user.role,
+                    // ⭐ NEW — "USER" or "ADMIN", read from the database
                 };
             }
         })
@@ -52,11 +54,12 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
     callbacks: {
         async jwt({ token, user }) {
             // 👆 jwt callback — runs when token is created
-            // Add extra user data to token here
+            // "user" exists ONLY at login time. After that, only "token" is available.
             if (user) {
                 token.id = user.id;
                 // 👆 Store user ID in token
-                // Useful for DB queries later
+                token.role = user.role;
+                // ⭐ NEW — store the role in the token (from authorize above)
             }
             return token;
         },
@@ -64,8 +67,11 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
             // 👆 session callback — runs when session is accessed
             // Add token data to session here
             if (session.user) {
-                (session.user as any).id = token.id;
-                // 👆 Make user ID available in session
+                session.user.id = token.id ?? "";
+                // 👆 Typed now. No "as any". "??" gives "" if an old token has no id.
+                session.user.role = token.role ?? "USER";
+                // ⭐ NEW — old tokens (made before roles existed) have no role.
+                // We give them the LOWEST role, USER. Never ADMIN by default.
             }
             return session;
         }

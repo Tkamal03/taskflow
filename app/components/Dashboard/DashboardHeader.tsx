@@ -2,6 +2,8 @@
 
 // Link — Next.js client-side navigation (no full page reload)
 import Link from "next/link";
+// useSession — reads the logged-in user (and their role) in a client component
+import { useSession } from "next-auth/react";
 
 interface DashboardHeaderProps {
     userName: string | null | undefined;
@@ -18,6 +20,9 @@ export default function DashboardHeader({
     userMenuOpen,
     setUserMenuOpen,
 }: DashboardHeaderProps) {
+    const { data: session } = useSession();
+    const isAdmin = session?.user?.role === "ADMIN";
+    // 👆 true only for an ADMIN. We use it to show the Admin link.
     return (
         <div className="bg-white/55 backdrop-blur-md border-b border-white/70 px-8 py-3.5 flex items-center justify-between">
 
@@ -64,6 +69,21 @@ export default function DashboardHeader({
                             </div>
 
                             <div className="h-px bg-[#F1F5F9] my-1" />
+
+                            {/* Admin link — visible only to ADMIN users */}
+                            {isAdmin && (
+                                <Link
+                                    href="/admin"
+                                    onClick={() => setUserMenuOpen(false)}
+                                    className="w-full text-left px-3 py-2 text-sm text-[#4C3D8F] hover:bg-[#F1F5F9] rounded-lg flex items-center gap-2"
+                                >
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                        <path d="M12 2l8 4v6c0 5-3.5 9-8 10-4.5-1-8-5-8-10V6l8-4z" />
+                                    </svg>
+                                    Admin
+                                </Link>
+                            )}
+
                             {/* Logout button */}
                             <button
                                 onClick={onLogout}
