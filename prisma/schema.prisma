@@ -21,18 +21,28 @@ model User {
   id        String   @id @default(cuid())
   // 👆 Unique ID — auto generated like "clh1234abcd"
 
-  name      String
-  // 👆 User's full name
+  name      String?
+  // ⭐ CHANGED — now optional (?). An OAuth provider may send no name.
 
   email     String   @unique
   // 👆 Email must be unique — no duplicate accounts!
 
-  password  String
-  // 👆 Stores HASHED password — never plain text!
+  password  String?
+  // ⭐ CHANGED — now optional (?). Users who sign in with GitHub or Google have no password.
+  // Stores HASHED password — never plain text!
+
+  emailVerified DateTime?
+  // ⭐ NEW — the adapter saves WHEN the provider verified the email (null = not verified)
+
+  image     String?
+  // ⭐ NEW — the adapter saves the profile picture URL from GitHub / Google
 
   role      Role     @default(USER)
-  // ⭐ NEW — the user's role. Every new user starts as USER.
-  // Only we can make someone ADMIN (in the database). The register form never sets it.
+  // 👆 The user's role. Every new user starts as USER. (OAuth users too.)
+
+  accounts  Account[]
+  // ⭐ NEW — relation: one user can have MANY linked provider accounts (GitHub, Google)
+  // Not a column — just a Prisma relation helper
 
   tasks     Task[]
   // 👆 Relation — one user HAS MANY tasks
@@ -43,6 +53,39 @@ model User {
 
   updatedAt DateTime @updatedAt
   // 👆 Auto updates when user data changes
+}
+
+model Account {
+  // ⭐ NEW — one row = "this user signed in with this provider"
+  // Used by the Auth.js Prisma adapter. Fields follow the Auth.js docs.
+  id                String  @id @default(cuid())
+
+  userId            String
+  // 👆 Foreign key — which User this provider account belongs to
+
+  type              String
+  // 👆 e.g. "oauth"
+
+  provider          String
+  // 👆 e.g. "github" or "google"
+
+  providerAccountId String
+  // 👆 The user's id INSIDE that provider (GitHub id, Google id)
+
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+  // 👆 Token details from the provider. The adapter saves them. All optional.
+
+  user              User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // 👆 If the User is deleted, their Account rows are deleted too
+
+  @@unique([provider, providerAccountId])
+  // 👆 The same GitHub / Google person can be linked only once
 }
 
 model Task {

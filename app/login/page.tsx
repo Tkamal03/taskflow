@@ -2,20 +2,49 @@
 // 👆 Client Component — needs useState and signIn
 
 import Toast from "@/app/components/Toast";
-import { useState } from "react";
+import { Suspense, useState } from "react";
+// ⭐ NEW — Suspense: Next.js needs it around any component that uses useSearchParams
 import { signIn } from "next-auth/react";
 // 👆 signIn — NextAuth function to authenticate user
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
+// ⭐ NEW — useSearchParams reads "?error=..." from the address bar
 import Link from "next/link";
 
-export default function LoginPage() {
+// ⭐ NEW — friendly messages for the error codes Auth.js can send to /login
+const authErrorMessages: Record<string, string> = {
+    OAuthAccountNotLinked:
+        "This email is already registered with a different sign-in method. Please sign in the same way you did before.",
+    // 👆 Happens when GitHub / Google email = an email already in our User table
+    OAuthCallbackError: "Sign in failed. Please try again.",
+    AccessDenied: "Access denied. Please try again or use another sign-in method.",
+};
+
+// ⭐ NEW — returns the friendly message for an error code (empty string = no error)
+function getAuthErrorMessage(errorCode: string | null): string {
+    if (!errorCode) return "";
+    // 👆 No ?error in the address — nothing to show
+    return authErrorMessages[errorCode] ?? "Something went wrong. Please try again.";
+    // 👆 Unknown code — show a safe general message, never the raw code
+}
+
+function LoginForm() {
+    // ⭐ CHANGED — renamed from LoginPage to LoginForm. The new LoginPage (at the bottom) wraps it in Suspense.
     const router = useRouter();
+    const searchParams = useSearchParams();
+    // ⭐ NEW — gives us the values after "?" in the address
 
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
     const [error, setError] = useState("");
     const [loading, setLoading] = useState(false);
+    const [oauthLoadingProvider, setOauthLoadingProvider] = useState<"github" | "google" | null>(null);
+    // ⭐ NEW — remembers which OAuth button was clicked, so we can disable buttons and show "Redirecting..."
     const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
+
+    const urlErrorMessage = getAuthErrorMessage(searchParams.get("error"));
+    // ⭐ NEW — message from the address bar (for example after OAuthAccountNotLinked)
+    const visibleError = error || urlErrorMessage;
+    // ⭐ NEW — a wrong-password message wins; otherwise show the address-bar message
 
     async function handleLogin() {
         setLoading(true);
@@ -46,6 +75,18 @@ export default function LoginPage() {
             // 👆 Short 800ms delay — just enough for the user to see the toast
             // before the page navigates away
         }
+    }
+
+    // ⭐ NEW — runs when the user clicks "Continue with GitHub" or "Continue with Google"
+    async function handleOAuthLogin(providerId: "github" | "google") {
+        setError("");
+        setOauthLoadingProvider(providerId);
+        // 👆 Disable the buttons while the browser goes to GitHub / Google
+
+        await signIn(providerId, { redirectTo: "/dashboard" });
+        // 👆 providerId must match the provider id in auth.ts ("github", "google")
+        // redirectTo — where the user lands after a successful login
+        // The browser leaves our site here, so nothing runs after this line
     }
 
     return (
@@ -172,9 +213,10 @@ export default function LoginPage() {
                             />
                         </div>
 
-                        {error && (
+                        {visibleError && (
+                            // ⭐ CHANGED — was {error && ...}. Now also shows the address-bar error message.
                             <p className="text-red-500 text-sm text-center bg-red-50 p-2 rounded-lg">
-                                ❌ {error}
+                                ❌ {visibleError}
                             </p>
                         )}
 
@@ -192,6 +234,33 @@ export default function LoginPage() {
                                 </svg>
                             )}
                         </button>
+
+                        {/* ⭐ NEW — divider line with "or" in the middle */}
+                        <div className="flex items-center gap-3 text-xs text-[#94A3B8]">
+                            <div className="flex-1 h-px bg-[#D6E4F5]" />
+                            or
+                            <div className="flex-1 h-px bg-[#D6E4F5]" />
+                        </div>
+
+                        {/* ⭐ NEW — GitHub button */}
+                        <button
+                            type="button"
+                            onClick={() => handleOAuthLogin("github")}
+                            disabled={loading || oauthLoadingProvider !== null}
+                            className="w-full bg-white/70 hover:bg-white border border-[#D6E4F5] text-[#1E293B] font-medium text-sm py-3 rounded-xl transition-colors disabled:opacity-50"
+                        >
+                            {oauthLoadingProvider === "github" ? "Redirecting..." : "Continue with GitHub"}
+                        </button>
+
+                        {/* ⭐ NEW — Google button */}
+                        <button
+                            type="button"
+                            onClick={() => handleOAuthLogin("google")}
+                            disabled={loading || oauthLoadingProvider !== null}
+                            className="w-full bg-white/70 hover:bg-white border border-[#D6E4F5] text-[#1E293B] font-medium text-sm py-3 rounded-xl transition-colors disabled:opacity-50"
+                        >
+                            {oauthLoadingProvider === "google" ? "Redirecting..." : "Continue with Google"}
+                        </button>
                     </div>
 
                     <p className="text-center text-sm text-[#64748B] mt-8">
@@ -203,5 +272,16 @@ export default function LoginPage() {
                 </div>
             </div>
         </main>
+    );
+}
+
+// ⭐ NEW — this is the page Next.js shows at /login
+// It wraps LoginForm in Suspense, because LoginForm uses useSearchParams
+export default function LoginPage() {
+    return (
+        <Suspense fallback={null}>
+            {/* 👆 fallback={null} — show nothing for the split second while the address params load */}
+            <LoginForm />
+        </Suspense>
     );
 }
