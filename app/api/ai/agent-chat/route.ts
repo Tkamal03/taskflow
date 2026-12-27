@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { generateText, tool, isStepCount } from "ai";
 import { openai } from "@ai-sdk/openai";
-import { createMCPClient } from "@ai-sdk/mcp";
+import { connectToMcpTools } from "@/lib/mcpTools";
+// 👆 our safe helper: connects to the MCP server and NEVER throws (see lib/mcpTools.ts)
 import { z } from "zod";
 
 import {
@@ -33,6 +34,15 @@ TaskFlow has the following features:
 - Agent Chat (you) can answer exact counts, stats, create/update/delete tasks, and check weather
 - To view all tasks visually, the user should go to the Dashboard page`;
 
+// Added to the system prompt ONLY when the remote MCP server could not be reached.
+// Why: the AI must not try (or pretend) to use weather / location tools that do not exist right now.
+const MCP_UNAVAILABLE_NOTE = `
+
+## Temporary limitation
+The location and weather tools are NOT available right now (the remote MCP server cannot be reached).
+If the user asks about weather or location, say politely that this feature is temporarily unavailable and they can try again later.
+Never guess or invent weather data. All task tools still work normally.`;
+
 
 export async function POST(request: Request) {
     const session = await auth();
@@ -54,22 +64,14 @@ export async function POST(request: Request) {
 
     const userId = session.user.id;
 
-    // ── Connect to Remote MCP Server ──────────────────────────────────
-    // createMCPClient replaces the old callRemoteMcpTool + parseMcpResponse helpers
-    // It handles: initialize handshake, JSON/SSE parsing, session management
-    // client.tools() auto-discovers get_location + get_weather from your Render server
-    const mcpClient = await createMCPClient({
-        transport: {
-            type: "http",
-            url: process.env.REMOTE_MCP_URL!,
-        },
-    });
+    // ── Connect to Remote MCP Server (optional) ───────────────────────
+    // connectToMcpTools NEVER throws. If the MCP server is down, slow or the URL is missing,
+    // it returns { available: false, tools: {} } and the chat continues with the database tools only.
+    const mcpConnection = await connectToMcpTools();
 
     try {
-        // Auto-discover all tools from your Remote MCP Server
-        // Returns: { get_location: Tool, get_weather: Tool }
+        // mcpConnection.tools = get_location + get_weather (empty {} when MCP is unavailable)
         // Tool descriptions come from the server — no duplication needed here
-        const mcpTools = await mcpClient.tools();
 
         // ── Local DB tools (Vercel AI SDK v7 format) ─────────────────
         // Note: v7 uses "inputSchema" instead of "parameters"
@@ -142,12 +144,13 @@ export async function POST(request: Request) {
         // SDK handles automatically: Thought → Action → Observe → repeat
         const { text, steps } = await generateText({
             model: openai("gpt-4o-mini"),
-            system: SYSTEM_PROMPT,
+            system: mcpConnection.available ? SYSTEM_PROMPT : SYSTEM_PROMPT + MCP_UNAVAILABLE_NOTE,
+            // 👆 when MCP is down, tell the AI that weather / location are not available right now
             stopWhen: isStepCount(5),
             // 👆 Replaces: for (let loopRound = 0; loopRound < MAX_ROUNDS; loopRound++)
             tools: {
                 ...dbTools,   // getTaskStats, createTask, etc. → Prisma DB
-                ...mcpTools,  // get_location, get_weather → Remote MCP Server (Render)
+                ...mcpConnection.tools,  // get_location, get_weather → Remote MCP Server (Render), or {} when it is down
             },
             messages: [
                 ...history,
@@ -166,6 +169,8 @@ export async function POST(request: Request) {
             success: true,
             message: text,
             toolUsed: toolsUsed || null,
+            mcpAvailable: mcpConnection.available,
+            // 👆 tells the caller if weather / location tools were available for this answer
         });
 
     } catch (error: any) {
@@ -184,7 +189,7 @@ export async function POST(request: Request) {
         );
 
     } finally {
-        // Always close MCP client — releases the connection to Render server
-        await mcpClient.close();
+        // Always release the MCP connection (safe: close() never throws, and does nothing if MCP was unavailable)
+        await mcpConnection.close();
     }
 }
