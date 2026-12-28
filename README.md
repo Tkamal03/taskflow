@@ -1,106 +1,149 @@
 # TaskFlow — AI-Powered Task Management App
 
-> A full-stack task management app with 3 different AI integrations — RAG, AI Agent, and LangGraph streaming agent.
+> A full-stack task management app with 3 AI chat modes: RAG, an AI Agent with tools, and a LangGraph agent with human approval.
 
-🔗 **Live Demo:** [taskflow-two-sooty.vercel.app](https://taskflow-two-sooty.vercel.app)
+**Live Demo:** [taskflow-two-sooty.vercel.app](https://taskflow-two-sooty.vercel.app)
 
 ---
 
 ## What is TaskFlow?
 
-TaskFlow is a production-ready task management app where you can create, track, and manage your tasks — and talk to an AI assistant that actually understands your real data.
+TaskFlow is a task management app where you can create, track and manage your tasks, and talk to an AI assistant that works with your real data.
 
-Built as a **Full Stack AI Engineer** portfolio project. It covers the full journey from a basic CRUD app to a production AI-integrated application.
-
----
-
-## ✨ Key Features
-
-- ✅ Create, update, delete and track tasks with status and priority
-- ✅ Pagination, search and filter tasks
-- ✅ Secure login with NextAuth v5 (email + password)
-- ✅ 3 different AI chat modes — RAG, Agent, LangGraph
-- ✅ Real-time streaming AI responses
-- ✅ Remote MCP server with live location + weather tools
-- ✅ Fully deployed on Vercel + Neon DB (PostgreSQL)
+It is a **Full Stack AI Engineer** portfolio project. It grows from a basic CRUD app into an AI-integrated app, and it is deployed to production on **Vercel + Neon (PostgreSQL)**.
 
 ---
 
-## 🤖 AI Features — 3 Different Approaches
+## Key Features
 
-This is the core learning of this project — 3 different ways to integrate AI, each solving a different problem.
+**Tasks**
+- Create, update and delete tasks with status and priority
+- Search, filter by status, and pagination
+- Tags on tasks, and bulk priority update
+
+**Login and access**
+- Email + password login, and GitHub and Google login (NextAuth v5 with the Prisma adapter)
+- Roles: USER and ADMIN, with an admin-only `/admin` page
+- If a Google or GitHub email is already registered another way, the app blocks the link on purpose and shows a friendly message
+
+**AI**
+- 3 AI chat modes: RAG, Agent and LangGraph approval chat
+- Streaming answers
+- Structured output for priority suggestions (zod schema)
+- Download an AI chat as PDF or Excel
+- Remote MCP server for live location and weather. If the server is down, the Agent keeps working with the database tools.
+
+**Quality**
+- 39 automated tests (Jest)
+- Deployed on Vercel with a Neon PostgreSQL database
+
+---
+
+## AI Features — 3 Different Approaches
+
+Three ways to add AI to an app. Each one solves a different problem.
 
 ### 1. RAG Chat (Retrieval Augmented Generation)
 > *"Find tasks that match what I mean, not just what I typed"*
 
-- Converts your question into a vector (numbers that represent meaning)
-- Searches your tasks database using **semantic similarity** (pgvector)
-- Passes the matching tasks to OpenAI → gets a contextual answer
-- Streams the answer word by word with **Vercel AI SDK v7** `streamText` + `smoothStream`
-- The answer is sent as a plain text stream. The match info (RAG type, tasks found, best match) travels in response headers, and the chat screen reads the stream with `fetch`
-- **Best for:** "Show me tasks related to design work" — finds meaning, not keywords
+- Route: `app/api/ai/rag-chat/route.ts`
+- Turns your question into an embedding (OpenAI `text-embedding-3-small`)
+- Searches your tasks in PostgreSQL with **pgvector** (cosine similarity, top 5 matches above a minimum score)
+- Sends the matching tasks to the model and streams the answer with **Vercel AI SDK v7** `streamText` + `smoothStream`
+- Match info (badge, tasks found) travels in response headers, and the answer is a plain text stream
+- **Best for:** "Show me tasks related to design work". It finds meaning, not only keywords.
 
 ### 2. AI Agent Chat (Function Calling)
-> *"Let AI call your real database functions to get exact answers"*
+> *"Let the AI call real database functions to get exact answers"*
 
-- AI decides which tool to call — `getTaskStats`, `createTask`, `updateTask`, `deleteTask`
-- Calls your actual Prisma DB functions and gets real data
-- Also connected to a **Remote MCP Server** for live location + weather
-- Built with **Vercel AI SDK v7** — `generateText`, `createMCPClient`, `stopWhen`
-- **Best for:** "How many tasks are done this week?" — exact counts, CRUD actions
+- Route: `app/api/ai/agent-chat/route.ts`
+- The model chooses from 7 database tools: `getTaskStats`, `getRecentTasks`, `getAllTasks`, `getTasksByStatus`, `createTask`, `updateTask`, `deleteTask`
+- Tools call the real Prisma functions, so answers are exact
+- It also loads tools from a **Remote MCP server** (live location and weather) with `createMCPClient`
+- If the MCP server is down, the helper `lib/mcpTools.ts` never throws. The Agent keeps working with the database tools only, and the system prompt tells the model about it.
+- Built with `generateText` and `stopWhen: isStepCount(5)` (a loop of up to 5 steps)
+- **Best for:** "How many tasks are done?" Exact counts and actions.
 
-### 3. LangGraph Agent Chat (Graph-based Streaming Agent)
-> *"Production-grade agent with full control over every reasoning step"*
+### 3. LangGraph Approval Chat (Human-in-the-loop)
+> *"The agent asks you before it changes your data"*
 
-- Built with **LangChain + LangGraph** — a proper graph framework
-- Each step (Think → Act → Observe → Answer) is a node in a graph
-- Streams tokens word by word as the graph runs — real-time response
-- Uses `agent.stream()` with `toUIMessageStream` from `@ai-sdk/langchain`
-- **Best for:** Complex multi-step reasoning with full visibility into agent decisions
+- Page: `/langgraph-approvals`, route: `app/api/ai/langgraph-approval-chat/route.ts`
+- A hand-built **LangGraph `StateGraph`** in `lib/taskGraph.ts` with 3 nodes: `model`, `tools` and `approval`
+- Read tools run directly. For `create_task`, `update_task` and `delete_task` the graph stops at `interrupt()` and waits for your Approve or Reject.
+- Your decision resumes the graph with `Command({ resume })`. Reject sends a rejection back to the model.
+- State is saved after every step in **Postgres** (`PostgresSaver`, separate `langgraph` schema), so a conversation can continue after a refresh
+- The conversation id is built on the server from your user id, so users cannot reach each other's chats
+- Streams tokens live with `taskGraph.stream()` (`messages` and `updates` modes)
+- **Best for:** actions that change data and need a human decision
 
 ---
 
-## 🛠 Tech Stack
+## Tech Stack
 
 | Category | Technologies |
 |----------|-------------|
-| Frontend | Next.js 15, React 18, TypeScript, TailwindCSS |
-| Backend | Next.js API Routes, REST APIs |
-| Database | PostgreSQL (Neon DB), Prisma ORM, pgvector |
-| Auth | NextAuth v5 |
-| AI APIs | OpenAI GPT-4o-mini |
-| AI Frameworks | LangChain, LangGraph, Vercel AI SDK v7 |
-| AI Concepts | RAG, AI Agents, MCP, Function Calling, Streaming |
-| MCP Server | Custom Remote MCP Server (Render) — location + weather tools |
-| Deployment | Vercel (frontend + API), Neon DB (PostgreSQL) |
+| Frontend | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS 4 |
+| Backend | Next.js Route Handlers (REST APIs), zod validation |
+| Database | PostgreSQL (Neon), Prisma ORM 5, pgvector |
+| Auth | NextAuth v5 (Auth.js) with the Prisma adapter, GitHub + Google OAuth, email + password (bcryptjs), JWT sessions, role-based access (USER / ADMIN) |
+| AI APIs | OpenAI `gpt-4o-mini` (chat), `text-embedding-3-small` (embeddings) |
+| AI Frameworks | Vercel AI SDK v7 (`ai`, `@ai-sdk/openai`, `@ai-sdk/mcp`), LangChain + LangGraph |
+| AI Concepts | RAG, function calling, AI agents, human-in-the-loop approval, MCP, structured output, streaming |
+| MCP Server | Separate repo: [remote-mcp-server](https://github.com/Tkamal03/remote-mcp-server) (Express + MCP SDK, Streamable HTTP), deployed on Vercel. Tools: location + weather. |
+| Testing | Jest 30, React Testing Library |
+| Deployment | Vercel (app + MCP server), Neon (PostgreSQL) |
 
 ---
 
-## 🏗 Project Architecture
+## Project Architecture
 
 ```
 taskflow/
+├── auth.ts                      → NextAuth config (providers, callbacks, roles)
+├── proxy.ts                     → Route protection (login + ADMIN-only pages)
 ├── app/
-│   ├── api/ai/
-│   │   ├── agent-chat/      → Vercel AI SDK agent (function calling)
-│   │   ├── rag-chat/        → RAG with pgvector semantic search
-│   │   └── langgraph-chat/  → LangGraph ReAct streaming agent
-│   ├── dashboard/           → Main task management page
-│   ├── langgraph-chat/      → Standalone LangGraph chat page
+│   ├── api/
+│   │   ├── tasks/               → Task CRUD, stats, tags, bulk priority
+│   │   ├── tags/                → Tags
+│   │   ├── admin/users/         → Admin-only user list
+│   │   ├── account/delete/      → Delete own account
+│   │   ├── register/            → Email + password sign-up
+│   │   ├── auth/[...nextauth]/  → NextAuth handler
+│   │   └── ai/
+│   │       ├── rag-chat/                → RAG with pgvector semantic search
+│   │       ├── agent-chat/              → AI SDK agent (function calling + MCP)
+│   │       ├── langgraph-approval-chat/ → LangGraph agent with approval step
+│   │       ├── suggest-priority/        → Structured output (zod schema)
+│   │       ├── suggest-questions/       → Follow-up question chips
+│   │       ├── improve-task/            → Improve a task description
+│   │       ├── semantic-search/         → Search tasks by meaning
+│   │       └── backfill-embeddings/     → Create embeddings for old tasks
+│   ├── dashboard/               → Main task page
+│   ├── langgraph-approvals/     → Approval chat page
+│   ├── ai-chat/                 → Full-page AI chat
+│   ├── admin/                   → Admin page
+│   ├── login/  register/        → Auth pages
 │   └── components/
-│       ├── AiChat/          → Shared AI chat hook + components
-│       └── Dashboard/       → Task list, header, AI panel
+│       ├── AiChat/              → Shared chat hook + components (also PDF/Excel download)
+│       ├── ApprovalChat/        → Approval card + chat hook
+│       └── Dashboard/           → Task list, header, AI panel, forms
 ├── lib/
-│   ├── taskService.ts       → All DB operations (Prisma)
-│   ├── embeddings.ts        → Vector embedding pipeline
-│   └── langchainHelpers.ts  → LangChain message converter
-└── prisma/
-    └── schema.prisma        → DB schema with pgvector
+│   ├── taskService.ts           → Database operations (Prisma)
+│   ├── taskGraph.ts             → LangGraph StateGraph with approval node
+│   ├── langgraphCheckpointer.ts → Postgres checkpointer (separate schema)
+│   ├── approvalChatStream.ts    → Streams the graph to the browser
+│   ├── mcpTools.ts              → Safe MCP connection (never throws)
+│   ├── embeddings.ts            → Embedding helper
+│   ├── requireRole.ts           → Role check for API routes
+│   └── prioritySuggestionSchema.ts → zod schema for structured output
+├── prisma/
+│   └── schema.prisma            → User, Account, Task, Tag, TaskTag, ActivityLog
+└── __tests__/                   → Jest tests (API, components, lib)
 ```
 
 ---
 
-## 🚀 Run Locally
+## Run Locally
 
 ```bash
 # 1. Clone the repo
@@ -110,39 +153,54 @@ cd taskflow
 # 2. Install dependencies
 npm install
 
-# 3. Set up environment variables
+# 3. Create your env files from the example
 cp .env.example .env.local
 # Fill in your values (see below)
+# Prisma CLI reads ".env" and Next.js reads ".env.local",
+# so put DATABASE_URL in both files.
 
-# 4. Run database migrations
-npx prisma migrate dev
+# 4. Enable pgvector once in your Neon database (SQL editor)
+#    CREATE EXTENSION IF NOT EXISTS vector;
 
-# 5. Start the dev server
+# 5. Create the tables
+npx prisma db push
+
+# 6. Start the dev server
 npm run dev
 ```
 
 Open [http://localhost:3000](http://localhost:3000)
 
----
-
-## 🔑 Environment Variables
-
-```env
-AUTH_SECRET=           # Generate: npx auth secret
-NEXTAUTH_URL=          # http://localhost:3000 (dev) or your Vercel URL (prod)
-DATABASE_URL=          # Neon PostgreSQL connection string
-NEXT_PUBLIC_APP_NAME=  # Your app name
-OPENAI_API_KEY=        # From platform.openai.com
-REMOTE_MCP_URL=        # Your deployed MCP server URL
-```
+Run the tests with `npm test`.
 
 ---
 
-## 💡 What I Learned Building This
+## Environment Variables
 
-- How RAG works — embeddings, vector similarity, pgvector
-- How AI Agents work — ReAct pattern, tool calling, multi-step reasoning
-- How LangGraph works — graph nodes, edges, state management
-- How MCP works — standard way for AI to use external tools
-- Real streaming with Vercel AI SDK and LangGraph
-- Production deployment with environment variables, Neon DB, and Vercel
+Copy `.env.example` and fill in the values.
+
+| Variable | Needed? | What it is |
+|----------|---------|------------|
+| `DATABASE_URL` | Yes | Neon PostgreSQL connection string |
+| `AUTH_SECRET` | Yes | Secret for sessions. Generate with `npx auth secret` |
+| `NEXTAUTH_URL` | Yes | `http://localhost:3000` locally, your Vercel URL in production |
+| `OPENAI_API_KEY` | Yes | From platform.openai.com (chat and embeddings) |
+| `AUTH_GITHUB_ID`, `AUTH_GITHUB_SECRET` | Optional | GitHub login |
+| `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` | Optional | Google login |
+| `REMOTE_MCP_URL` | Optional | URL of the remote MCP server (ends with `/mcp`). If it is missing or the server is down, Agent Chat uses the database tools only. |
+
+Never commit real values. All `.env*` files are ignored by Git, except `.env.example`.
+
+---
+
+## What I Learned Building This
+
+- **RAG:** embeddings, vector similarity with pgvector, and why a similarity cut-off matters
+- **AI Agents:** function calling, a step-limited tool loop, and keeping answers exact by calling real database functions
+- **LangGraph:** state, nodes and edges, `interrupt()` for human approval, and saving state in Postgres so a chat survives a restart
+- **MCP:** a standard way for AI to use external tools, and how to keep the app working when the MCP server is down
+- **Auth:** OAuth with GitHub and Google, why same-email account linking is blocked by default, and role-based access (USER / ADMIN)
+- **Structured output:** getting a typed result from the model with a zod schema
+- **Streaming:** `streamText` with `smoothStream` and graph streaming
+- **Testing and deployment:** Jest tests, Neon branches for schema tests, and deploying on Vercel with environment variables
+- **Real problems I fixed:** a host that blocked server-to-server calls (I moved the MCP server to Vercel), and a login that failed after an OAuth error
