@@ -90,9 +90,13 @@ function LoginForm() {
             // 👆 "credentials" — matches our Credentials provider in auth.ts
             email,
             password,
-            redirect: false
+            redirect: false,
             // 👆 redirect: false — we handle redirect manually
             // If true NextAuth auto redirects (we lose control)
+            redirectTo: "/dashboard",
+            // ⭐ NEW — without this, signIn uses the CURRENT address as the target.
+            // After an OAuth error that address contains "?error=OAuthAccountNotLinked",
+            // and signIn wrongly reads it as a failed password login.
         });
 
         if (result?.error) {
